@@ -1,12 +1,16 @@
 import { useState, useEffect } from 'react'
-import { Mic, Play, Square, Volume2 } from 'lucide-react'
+import { Play, Square, Volume2, Download, Gauge, Speaker } from 'lucide-react'
 
 function App() {
   const [dialogInput, setDialogInput] = useState('')
   const [isGenerating, setIsGenerating] = useState(false)
+  const [audioUrl, setAudioUrl] = useState(null)
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [playbackSpeed, setPlaybackSpeed] = useState(1.0)
   const [availableVoices, setAvailableVoices] = useState([])
   const [selectedVoiceA, setSelectedVoiceA] = useState(null)
   const [selectedVoiceB, setSelectedVoiceB] = useState(null)
+  const [testVoiceText, setTestVoiceText] = useState('Hallo, das ist ein Test.')
 
   const parseDialog = (text) => {
     const lines = text.split('\n').filter(line => line.trim())
@@ -28,7 +32,13 @@ function App() {
   useEffect(() => {
     const loadVoices = () => {
       const voices = window.speechSynthesis.getVoices()
-      const germanVoices = voices.filter(voice => voice.lang.startsWith('de'))
+      // Include all German voices and also try other voices that might support German
+      const germanVoices = voices.filter(voice => 
+        voice.lang.startsWith('de') || 
+        voice.lang === 'de-DE' || 
+        voice.lang === 'de-AT' || 
+        voice.lang === 'de-CH'
+      )
       setAvailableVoices(germanVoices)
       
       if (germanVoices.length >= 2) {
@@ -44,10 +54,20 @@ function App() {
     window.speechSynthesis.onvoiceschanged = loadVoices
   }, [])
 
+  const testVoice = (voice) => {
+    if (!voice) return
+    const utterance = new SpeechSynthesisUtterance(testVoiceText)
+    utterance.voice = voice
+    utterance.lang = voice.lang
+    utterance.rate = playbackSpeed
+    window.speechSynthesis.speak(utterance)
+  }
+
   const playDialog = async () => {
     if (!dialogInput.trim()) return
     
     setIsGenerating(true)
+    setIsPlaying(true)
     
     try {
       const parsedDialog = parseDialog(dialogInput)
@@ -56,16 +76,12 @@ function App() {
         const utterance = new SpeechSynthesisUtterance(line.text)
         utterance.lang = 'de-DE'
         utterance.voice = line.speaker === 'Person A' ? selectedVoiceA : selectedVoiceB
+        utterance.rate = playbackSpeed
         
-        // Different voice settings for each person
         if (line.speaker === 'Person A') {
-          utterance.rate = 0.95
           utterance.pitch = 1.15
-          utterance.volume = 1.0
         } else {
-          utterance.rate = 0.9
           utterance.pitch = 0.85
-          utterance.volume = 0.95
         }
         
         await new Promise((resolve) => {
@@ -73,22 +89,102 @@ function App() {
           window.speechSynthesis.speak(utterance)
         })
         
-        // Add 600ms pause between speakers
         await new Promise(resolve => setTimeout(resolve, 600))
       }
       
       setIsGenerating(false)
+      setIsPlaying(false)
       
     } catch (error) {
       console.error('Error playing dialog:', error)
       setIsGenerating(false)
+      setIsPlaying(false)
       alert('Error playing dialog. Please try again.')
+    }
+  }
+
+  const recordAndDownloadDialog = async () => {
+    if (!dialogInput.trim()) return
+    
+    setIsGenerating(true)
+    
+    try {
+      const parsedDialog = parseDialog(dialogInput)
+      
+      // Create audio context for recording
+      const audioContext = new (window.AudioContext || window.webkitAudioContext)()
+      const mediaStreamDestination = audioContext.createMediaStreamDestination()
+      const mediaRecorder = new MediaRecorder(mediaStreamDestination.stream)
+      const audioChunks = []
+      
+      mediaRecorder.ondataavailable = (event) => {
+        audioChunks.push(event.data)
+      }
+      
+      const recordingPromise = new Promise((resolve) => {
+        mediaRecorder.onstop = () => {
+          const audioBlob = new Blob(audioChunks, { type: 'audio/webm' })
+          const url = URL.createObjectURL(audioBlob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = 'german-dialog.webm'
+          a.click()
+          URL.revokeObjectURL(url)
+          resolve()
+        }
+      })
+      
+      mediaRecorder.start()
+      
+      // Play dialog while recording
+      for (const line of parsedDialog) {
+        const utterance = new SpeechSynthesisUtterance(line.text)
+        utterance.lang = 'de-DE'
+        utterance.voice = line.speaker === 'Person A' ? selectedVoiceA : selectedVoiceB
+        utterance.rate = playbackSpeed
+        
+        if (line.speaker === 'Person A') {
+          utterance.pitch = 1.15
+        } else {
+          utterance.pitch = 0.85
+        }
+        
+        await new Promise((resolve) => {
+          utterance.onend = resolve
+          window.speechSynthesis.speak(utterance)
+        })
+        
+        await new Promise(resolve => setTimeout(resolve, 600))
+      }
+      
+      // Small delay to ensure final audio is captured
+      await new Promise(resolve => setTimeout(resolve, 500))
+      
+      mediaRecorder.stop()
+      await recordingPromise
+      
+      setIsGenerating(false)
+      alert('Audio downloaded successfully!')
+      
+    } catch (error) {
+      console.error('Error recording dialog:', error)
+      setIsGenerating(false)
+      alert('Error recording dialog. Please try again.')
     }
   }
 
   const stopPlayback = () => {
     window.speechSynthesis.cancel()
     setIsGenerating(false)
+    setIsPlaying(false)
+  }
+
+  const downloadAudio = () => {
+    if (!audioUrl) return
+    const a = document.createElement('a')
+    a.href = audioUrl
+    a.download = 'german-dialog.wav'
+    a.click()
   }
 
   const loadExample = () => {
@@ -118,52 +214,102 @@ Person A: Wie oft trinkst du Kaffee am Tag?`)
               <label className="block text-sm font-semibold text-gray-700 mb-2">
                 Person A Voice
               </label>
-              <select
-                value={selectedVoiceA?.name || ''}
-                onChange={(e) => {
-                  const voice = availableVoices.find(v => v.name === e.target.value)
-                  setSelectedVoiceA(voice)
-                }}
-                className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                disabled={availableVoices.length === 0}
-              >
-                {availableVoices.length === 0 ? (
-                  <option>Loading voices...</option>
-                ) : (
-                  availableVoices.map(voice => (
-                    <option key={voice.name} value={voice.name}>
-                      {voice.name} ({voice.lang})
-                    </option>
-                  ))
-                )}
-              </select>
+              <div className="flex gap-2">
+                <select
+                  value={selectedVoiceA?.name || ''}
+                  onChange={(e) => {
+                    const voice = availableVoices.find(v => v.name === e.target.value)
+                    setSelectedVoiceA(voice)
+                  }}
+                  className="flex-1 p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                  disabled={availableVoices.length === 0}
+                >
+                  {availableVoices.length === 0 ? (
+                    <option>Loading voices...</option>
+                  ) : (
+                    availableVoices.map(voice => (
+                      <option key={voice.name} value={voice.name}>
+                        {voice.name} ({voice.lang})
+                      </option>
+                    ))
+                  )}
+                </select>
+                <button
+                  onClick={() => testVoice(selectedVoiceA)}
+                  className="px-3 py-2 bg-indigo-100 text-indigo-700 rounded-lg hover:bg-indigo-200 transition-colors"
+                  title="Test voice"
+                >
+                  <Speaker className="w-5 h-5" />
+                </button>
+              </div>
               <p className="text-xs text-gray-500 mt-1">Higher pitch, slightly faster</p>
             </div>
             <div>
               <label className="block text-sm font-semibold text-gray-700 mb-2">
                 Person B Voice
               </label>
-              <select
-                value={selectedVoiceB?.name || ''}
-                onChange={(e) => {
-                  const voice = availableVoices.find(v => v.name === e.target.value)
-                  setSelectedVoiceB(voice)
-                }}
-                className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
-                disabled={availableVoices.length === 0}
-              >
-                {availableVoices.length === 0 ? (
-                  <option>Loading voices...</option>
-                ) : (
-                  availableVoices.map(voice => (
-                    <option key={voice.name} value={voice.name}>
-                      {voice.name} ({voice.lang})
-                    </option>
-                  ))
-                )}
-              </select>
+              <div className="flex gap-2">
+                <select
+                  value={selectedVoiceB?.name || ''}
+                  onChange={(e) => {
+                    const voice = availableVoices.find(v => v.name === e.target.value)
+                    setSelectedVoiceB(voice)
+                  }}
+                  className="flex-1 p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                  disabled={availableVoices.length === 0}
+                >
+                  {availableVoices.length === 0 ? (
+                    <option>Loading voices...</option>
+                  ) : (
+                    availableVoices.map(voice => (
+                      <option key={voice.name} value={voice.name}>
+                        {voice.name} ({voice.lang})
+                      </option>
+                    ))
+                  )}
+                </select>
+                <button
+                  onClick={() => testVoice(selectedVoiceB)}
+                  className="px-3 py-2 bg-indigo-100 text-indigo-700 rounded-lg hover:bg-indigo-200 transition-colors"
+                  title="Test voice"
+                >
+                  <Speaker className="w-5 h-5" />
+                </button>
+              </div>
               <p className="text-xs text-gray-500 mt-1">Lower pitch, slightly slower</p>
             </div>
+          </div>
+
+          <div className="mb-4">
+            <label className="block text-sm font-semibold text-gray-700 mb-2">
+              Voice Test Text
+            </label>
+            <input
+              type="text"
+              value={testVoiceText}
+              onChange={(e) => setTestVoiceText(e.target.value)}
+              className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              placeholder="Enter text to test voices..."
+            />
+          </div>
+
+          <div className="mb-4">
+            <label className="block text-sm font-semibold text-gray-700 mb-2">
+              Playback Speed: {playbackSpeed.toFixed(1)}x
+            </label>
+            <div className="flex items-center gap-4">
+              <input
+                type="range"
+                min="0.5"
+                max="2.0"
+                step="0.1"
+                value={playbackSpeed}
+                onChange={(e) => setPlaybackSpeed(parseFloat(e.target.value))}
+                className="flex-1 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+              />
+              <Gauge className="w-5 h-5 text-gray-500" />
+            </div>
+            <p className="text-xs text-gray-500 mt-1">0.5x (slow) to 2.0x (fast)</p>
           </div>
 
           <div className="mb-4">
@@ -192,6 +338,14 @@ Person A: Wie oft trinkst du Kaffee am Tag?`)
             >
               <Play className="w-4 h-4" />
               {isGenerating ? 'Playing...' : 'Play Dialog'}
+            </button>
+            <button
+              onClick={recordAndDownloadDialog}
+              disabled={isGenerating || !dialogInput.trim() || !selectedVoiceA || !selectedVoiceB}
+              className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            >
+              <Download className="w-4 h-4" />
+              {isGenerating ? 'Recording & Downloading...' : 'Download Audio'}
             </button>
             <button
               onClick={stopPlayback}
